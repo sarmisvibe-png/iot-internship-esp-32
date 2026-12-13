@@ -1,0 +1,117 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+
+// =====================================
+// SMART SMOKEGUARD
+// ESP32 + MQ2 + RED LED + GREEN LED
+// BUZZER + THINGSPEAK IoT
+// =====================================
+
+// WIFI DETAILS
+const char* ssid = "Wokwi-GUEST";
+const char* password = "";
+
+// THINGSPEAK DETAILS
+const char* channelID = "3618033";
+
+// Generate a NEW Write API Key
+const char* apiKey = "WFS45F28CKPUEMD1";
+
+const char* server =
+"https://api.thingspeak.com/update";
+/*
+  SMART SMOKEGUARD
+  ESP32 + MQ-2 gas sensor + Red LED + Green LED + Buzzer
+
+  SAFE:    Green LED ON, Red LED OFF, Buzzer OFF
+  DANGER:  Red LED BLINKING, Green LED OFF, Buzzer ON
+
+  Wokwi MQ-2 DOUT is active LOW when gas exceeds its threshold.
+  AOUT is also read and printed for monitoring.
+*/
+
+const int MQ2_AOUT_PIN = 34;   // MQ-2 AOUT -> ESP32 GPIO34
+const int MQ2_DOUT_PIN = 35;   // MQ-2 DOUT -> ESP32 GPIO35
+const int RED_LED_PIN  = 26;   // Red LED through 220 ohm resistor
+const int GREEN_LED_PIN = 27;  // Green LED through 220 ohm resistor
+const int BUZZER_PIN   = 25;   // Buzzer positive pin
+
+const unsigned long BLINK_INTERVAL_MS = 300;
+const unsigned long SERIAL_INTERVAL_MS = 1000;
+
+bool smokeDetected = false;
+bool redLedState = false;
+unsigned long lastBlinkTime = 0;
+unsigned long lastSerialTime = 0;
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(MQ2_AOUT_PIN, INPUT);
+  pinMode(MQ2_DOUT_PIN, INPUT);
+  pinMode(RED_LED_PIN, OUTPUT);
+  pinMode(GREEN_LED_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  analogReadResolution(12);
+
+  digitalWrite(RED_LED_PIN, LOW);
+  digitalWrite(GREEN_LED_PIN, HIGH);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  Serial.println();
+  Serial.println("================================");
+  Serial.println("       SMART SMOKEGUARD         ");
+  Serial.println("   ESP32 + MQ-2 Smoke Sensor    ");
+  Serial.println("================================");
+  Serial.println("System started. Monitoring...");
+  Serial.println("SAFE: Green LED ON");
+}
+
+void loop() {
+  const unsigned long now = millis();
+
+  // Read both MQ-2 outputs.
+  const int smokeAnalogValue = analogRead(MQ2_AOUT_PIN);
+  const int smokeDigitalValue = digitalRead(MQ2_DOUT_PIN);
+
+  // MQ-2 digital output is LOW when the set gas threshold is crossed.
+  smokeDetected = (smokeDigitalValue == LOW);
+
+  if (smokeDetected) {
+    digitalWrite(GREEN_LED_PIN, LOW);
+
+    // Blink the red warning LED without blocking the sensor reading.
+    if (now - lastBlinkTime >= BLINK_INTERVAL_MS) {
+      lastBlinkTime = now;
+      redLedState = !redLedState;
+      digitalWrite(RED_LED_PIN, redLedState ? HIGH : LOW);
+    }
+
+    // Continuous audible warning while smoke is detected.
+    tone(BUZZER_PIN, 2000);
+  } else {
+    redLedState = false;
+    digitalWrite(RED_LED_PIN, LOW);
+    digitalWrite(GREEN_LED_PIN, HIGH);
+    noTone(BUZZER_PIN);
+  }
+
+  // Print readable sensor status once per second.
+  if (now - lastSerialTime >= SERIAL_INTERVAL_MS) {
+    lastSerialTime = now;
+    Serial.print("MQ-2 Analog Value: ");
+    Serial.print(smokeAnalogValue);
+    Serial.print(" | Digital Output: ");
+    Serial.print(smokeDigitalValue == LOW ? "LOW" : "HIGH");
+    Serial.print(" | STATUS: ");
+
+    if (smokeDetected) {
+      Serial.println("SMOKE DETECTED! RED LED BLINK + BUZZER ON");
+    } else {
+      Serial.println("SAFE - AIR NORMAL - GREEN LED ON");
+    }
+  }
+
+  delay(10);
+}
